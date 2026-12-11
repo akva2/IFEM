@@ -183,6 +183,13 @@ public:
   //! \param[in] inod Identifier for the node to get the equation numbers for
   bool getNodeEqns(IntVec& mnen, int inod) const;
 
+  //! \brief Finds what a constrained degree of freedom is made of.
+  //! \param[in] iceq The constraint equation, as minus its equation number
+  //! \param[out] meq The free equations the constraint depends on
+  //! \param[out] coef The coefficient of each of them
+  //! \return The constant term of the constraint
+  Real getConstraint(int iceq, IntVec& meq, RealArray& coef) const;
+
   //! \brief Returns the DOF classification of a given node.
   //! \param[in] inod Identifier for the node to get the classification for
   char getNodeType(int inod) const
