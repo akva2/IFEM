@@ -23,8 +23,10 @@
 #include "Functions.h"
 #include "Utilities.h"
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iomanip>
+#include <map>
 #include <numeric>
 
 
@@ -1211,6 +1213,60 @@ void ASMbase::mergeAndGetAllMPCs (const ASM::PatchVec& model, MPCSet& allMPCs)
       pch->mpcs.clear();
       pch->mpcs.insert(uniqueMPC.begin(),uniqueMPC.end());
     }
+  }
+
+  // Two-point constraints tying DOFs around a loop of patches, as around an
+  // edge shared by four, may close the loop such that a slave ends up as a
+  // master of its own master. Such a constraint repeats what the others say
+  // already and would chain forever, so it is removed. The DOFs related by
+  // the constraints are traced by a union-find with the sign of each DOF
+  // relative to the root of its set.
+  using DOFkey = std::pair<int,int>;
+  std::map<DOFkey,std::pair<DOFkey,double>> parent;
+  std::function<std::pair<DOFkey,double>(const DOFkey&)> root =
+    [&parent,&root](const DOFkey& key) -> std::pair<DOFkey,double>
+  {
+    auto it = parent.find(key);
+    if (it == parent.end() || it->second.first == key)
+      return { key, 1.0 };
+
+    const std::pair<DOFkey,double> r = root(it->second.first);
+    it->second = { r.first, r.second*it->second.second };
+    return it->second;
+  };
+
+  std::vector<MPC*> redundant;
+  for (MPC* mpc : allMPCs)
+    if (mpc->getNoMaster() == 1 && mpc->getSlave().coeff == 0.0 &&
+        mpc->getMaster(0).coeff != 0.0)
+    {
+      const MPC::DOF& slv = mpc->getSlave();
+      const MPC::DOF& mst = mpc->getMaster(0);
+      const std::pair<DOFkey,double> rs = root({slv.node,slv.dof});
+      const std::pair<DOFkey,double> rm = root({mst.node,mst.dof});
+      if (rs.first != rm.first) // slave = coeff*master, root to root
+        parent[rs.first] = { rm.first, mst.coeff*rm.second/rs.second };
+      else
+      {
+        if (std::fabs(rs.second - mst.coeff*rm.second) > 1.0e-12)
+          std::cerr <<" *** ASMbase::mergeAndGetAllMPCs: Constraint "<< *mpc
+                    <<"     contradicts the other constraints, ignored."
+                    << std::endl;
+        redundant.push_back(mpc);
+      }
+    }
+
+  for (MPC* mpc : redundant)
+  {
+#if SP_DEBUG > 1
+    std::cout <<"Deleted redundant constraint "<< *mpc;
+#endif
+    allMPCs.erase(mpc);
+    for (ASMbase* pch : model)
+      if (pch->mpcs.erase(mpc) > 0)
+        pch->dCode.erase(mpc);
+    delete mpc;
+    ndeleted++;
   }
 
   if (nmerged > 0)
