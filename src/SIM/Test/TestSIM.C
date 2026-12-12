@@ -819,8 +819,7 @@ TEST_CASE("TestSIM3D.CompatibleTies")
   const ASMmxBase::MixedType type = GENERATE(ASMmxBase::DIV_COMPATIBLE,
                                              ASMmxBase::CURL_COMPATIBLE);
   const bool div = type == ASMmxBase::DIV_COMPATIBLE;
-  // The geometries with no faces turned
-  const int orient = GENERATE(0, 1, 2, 3, 16);
+  const int orient = GENERATE(range(0,17));
   const ASM::Discretization disc = GENERATE(ASM::Spline
 #ifdef HAS_LRSPLINE
                                             , ASM::LRSpline

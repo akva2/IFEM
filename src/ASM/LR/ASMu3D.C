@@ -381,8 +381,11 @@ bool ASMu3D::connectPatch (int face, ASM3D& neighbor, int nface,
 
 bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
                            int basis, int slave, int master,
-                           bool coordCheck, int thick)
+                           bool coordCheck, int thick, int nbasis)
 {
+  if (nbasis == 0)
+    nbasis = basis;
+
   if (this->isShared() && neighbor.isShared())
     return true;
   else if (this->isShared() || neighbor.isShared())
@@ -400,7 +403,7 @@ bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
 
   // Set up the master node numbers for the neighboring volume patch
   IntVec masterNodes;
-  neighbor.getBoundaryNodes(nface, masterNodes, basis, thick, norient, true);
+  neighbor.getBoundaryNodes(nface, masterNodes, nbasis, thick, norient, true);
   for (int& it : masterNodes)
     it += master;
 
@@ -412,24 +415,23 @@ bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
   }
 
   // A degree of freedom which follows the parametrization belongs to one of
-  // the three parameters and has the sign that parameter runs in. The two
-  // sides have to agree on which parameter it is, since a connection ties a
-  // basis to the basis of the same number and the bases here are one per
-  // parameter, and where they run opposite ways the pair describes the same
-  // velocity with two signs and is tied by a constraint rather than merged
-  // into one degree of freedom. Such a basis carries a single component per
-  // node, hence the local DOF is 1.
+  // the three parameters and has the sign that parameter runs in. The bases
+  // here are one per parameter, so it is tied to the basis of the parameter
+  // of the neighbour it meets, which is another one where the face is turned,
+  // and where they run opposite ways the pair describes the same velocity
+  // with two signs and is tied by a constraint rather than merged into one
+  // degree of freedom. Such a basis carries a single component per node,
+  // hence the local DOF is 1.
   bool flipSign = false;
   if (this->dofsFollowParametrization(basis))
   {
     const int paired = ASMbase::pairedDirection(face,nface,norient,basis);
-    if (paired != basis && paired != -basis)
+    if (paired != nbasis && paired != -nbasis)
     {
       std::cerr <<" *** ASMu3D::connectBasis: Parameter "<< basis <<" of face "
                 << face <<" meets parameter "<< (paired < 0 ? -paired : paired)
-                <<" of face "<< nface <<" of the neighbour.\n     The two"
-                <<" patches have to agree, there being a basis for each"
-                <<" parameter."<< std::endl;
+                <<" of face "<< nface <<" of the neighbour, not "<< nbasis
+                <<"."<< std::endl;
       return false;
     }
     flipSign = paired < 0;
@@ -450,9 +452,21 @@ bool ASMu3D::connectBasis (int face, ASMu3D& neighbor, int nface, int norient,
     }
     else if (flipSign)
     {
-      if (!this->add2PC(this->getNodeID(slvn),1,
-                        neighbor.getNodeID(node),0,-1.0))
+      // A DOF on an edge of a volume may be tied over both faces meeting
+      // there, and is then a slave already. The master is tied to it instead.
+      const int sid = this->getNodeID(slvn);
+      const int mid = neighbor.getNodeID(node);
+      if (!this->findMPC(sid,1))
+      {
+        if (!this->add2PC(sid,1,mid,0,-1.0))
+          return false;
+      }
+      else if (neighbor.findMPC(mid,1) || !neighbor.add2PC(mid,1,sid,0,-1.0))
+      {
+        std::cerr <<" *** ASMu3D::connectBasis: Nodes "<< sid <<" and "<< mid
+                  <<" are both constrained already."<< std::endl;
         return false;
+      }
     }
     else
       ASMbase::collapseNodes(neighbor,node,*this,slvn);
